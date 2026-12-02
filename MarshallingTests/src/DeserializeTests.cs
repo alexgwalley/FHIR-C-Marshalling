@@ -73,69 +73,70 @@ namespace MarshallingTests
         public void FilterTest()
         {
             string json = """
-{
-	"resourceType": "Bundle",
-	"entry": [
-			{
-				"resource": {
-					"resourceType": "Condition",
-					"id": "condition-0",
-					"code": {
-						"coding": [{
-								"code": "G9473",
-								"system": "http://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets"
-							}]
-					},
-                    "encounter": {
-                        "reference": "Encounter/random-encounter-1"
-                    },
-                    "subject": {
-                        "reference": "Patient/patient-0"
-                    }
-				}
-			},
-			{
-				"resource": {
-					"resourceType": "Encounter",
-					"id": "random-encounter-1"
-				}
-			},
-			{
-				"resource": {
-					"resourceType": "Patient",
-					"id": "patient-0"
-				}
-			},
-			{
-				"resource": {
-					"resourceType": "Coverage",
-					"id": "coverage-0"
-				}
-			},
-			{
-				"resource": {
-					"resourceType": "Encounter",
-					"id": "encounter-1",
-                    "subject": {
-                        "reference": "Condition/condition-0"
-                    }
-				}
-			},
-			{
-				"resource": {
-					"resourceType": "Encounter",
-					"id": "encounter-0",
-					"class": {
-						"code": "bad_code",
-						"system": "http://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets"
-					}
-				}
-			}
-	]
-}
-""";
+            {
+             "resourceType": "Bundle",
+             "entry": [
+               {
+                "resource": {
+                 "resourceType": "Condition",
+                 "id": "condition-0",
+                 "code": {
+                  "coding": [{
+                    "code": "G9473",
+                    "system": "http://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets"
+                   }]
+                 },
+                                "encounter": {
+                                    "reference": "Encounter/random-encounter-1"
+                                },
+                                "subject": {
+                                    "reference": "Patient/patient-0"
+                                }
+                }
+               },
+               {
+                "resource": {
+                 "resourceType": "Encounter",
+                 "id": "random-encounter-1"
+                }
+               },
+               {
+                "resource": {
+                 "resourceType": "Patient",
+                 "id": "patient-0"
+                }
+               },
+               {
+                "resource": {
+                 "resourceType": "Coverage",
+                 "id": "coverage-0"
+                }
+               },
+               {
+                "resource": {
+                 "resourceType": "Encounter",
+                 "id": "encounter-1",
+                                "subject": {
+                                    "reference": "Condition/condition-0"
+                                }
+                }
+               },
+               {
+                "resource": {
+                 "resourceType": "Encounter",
+                 "id": "encounter-0",
+                 "class": {
+                  "code": "bad_code",
+                  "system": "http://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets"
+                 }
+                }
+               }
+             ]
+            }
+            """;
+
             //string vsdFolder = "C:/Users/awalley/Code/Ncqa.IMAS/Ncqa.IMAS.MeasureCompiler/TerminologyServer/ValueSets/2025-03-31";
-            string vsdFolder = "C:/Users/awalley/Downloads/MY25_AllCodes.txt";
+            string vsdFolder = "C:\\Projects\\IMAS_Main\\FHIR-C-Marshalling\\MarshallingTests\\TestData\\MY25_AllCodes.txt";
             var deserializer = new NativeFHIRDeserializer(valueSetDictionaryFolder: vsdFolder);
             bool hadException = false;
             try

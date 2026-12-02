@@ -96,11 +96,13 @@ namespace FHIR_Marshalling
     public class NativeFHIRDeserializer : IDisposable
     {
         // NOTE(agw): can pass in either a folder or .txt file path for codes
-        public NativeFHIRDeserializer(int num_Contexts = 0, string valueSetDictionaryFolder = "", bool throwOnErrors = false)
+        /// <param name="marshalParallelism">How many threads to use to turn the entries of a big bundle into Firely objects. 1 (the default) does it all on the calling thread, which is best when you already deserialize many files in parallel.</param>
+        public NativeFHIRDeserializer(int num_Contexts = 0, string valueSetDictionaryFolder = "", bool throwOnErrors = false, int marshalParallelism = 1)
         {
             NativeDeserializerMethods.Init();
             _Contexts = new ConcurrentStack<ND_Handle>();
             _ThrowOnErrors = throwOnErrors;
+            _MarshalParallelism = Math.Max(1, marshalParallelism);
 
             if (valueSetDictionaryFolder.Length > 0)
             {
@@ -126,6 +128,7 @@ namespace FHIR_Marshalling
 
         private ConcurrentStack<ND_Handle> _Contexts;
         private bool _ThrowOnErrors = false;
+        private int _MarshalParallelism = 1;
         private VSD_Handle vsdHandle = new VSD_Handle();
 
         private ND_Handle GetContext()
@@ -182,34 +185,39 @@ namespace FHIR_Marshalling
             // ~ Get ND Context (memory arenas, re-use simdjson parser, etc.)
             ND_Handle Context = this.GetContext();
 
-            // ~ Deserialize
             ND_Result deserialization_result = new ND_Result();
-            if (bytes.Length > 0)
+            try
             {
-                ND_DeserializeOptions opts = new ND_DeserializeOptions();
-                opts.valueset_handle = vsdHandle.u64;
-                if (filterOutBadCodes)
+                // ~ Deserialize
+                if (bytes.Length > 0)
                 {
-                    if (vsdHandle.u64 == 0)
+                    ND_DeserializeOptions opts = new ND_DeserializeOptions();
+                    opts.valueset_handle = vsdHandle.u64;
+                    if (filterOutBadCodes)
                     {
-                        throw new Exception("Value set dictionary not loaded. Include path when instantiating NativeFHIRDeserializer");
+                        if (vsdHandle.u64 == 0)
+                        {
+                            throw new Exception("Value set dictionary not loaded. Include path when instantiating NativeFHIRDeserializer");
+                        }
+                        opts.flags |= ND_DeserializeFlags.FilterCodesByResource;
                     }
-                    opts.flags |= ND_DeserializeFlags.FilterCodesByResource;
+                    fixed (byte* byte_ptr = bytes)
+                    {
+                        deserialization_result = NativeDeserializerMethods.DeserializeString(Context, byte_ptr, bytes.Length, ref opts);
+                    }
                 }
-                fixed (byte* byte_ptr = bytes)
+
+                // ~ Marshal to Managed Memory
+                if (deserialization_result.resource != IntPtr.Zero)
                 {
-                    deserialization_result = NativeDeserializerMethods.DeserializeString(Context, byte_ptr, bytes.Length, ref opts);
+                    result = ParallelBundleMarshalling.MarshalResult((Resource*)deserialization_result.resource, _MarshalParallelism);
                 }
             }
-
-            // ~ Marshal to Managed Memory
-            if (deserialization_result.resource != IntPtr.Zero)
+            finally
             {
-                result = GeneratedMarshalling.Marshal_Resource((Resource*)deserialization_result.resource);
+                // ~ Reuse Context for later (even if we threw, so contexts are not leaked)
+                this.ReleaseContext(Context);
             }
-
-            // ~ Reuse Context for later
-            this.ReleaseContext(Context);
 
             HandleExceptions(deserialization_result);
 
@@ -219,15 +227,19 @@ namespace FHIR_Marshalling
 
         public unsafe Hl7.Fhir.Model.Resource? DeserializeString(string json, bool filterOutBadCodes = false)
         {
-            Hl7.Fhir.Model.Resource? result = null;
-
-            byte[] utf8Bytes = Encoding.UTF8.GetBytes(json);
-            byte[] bytes = new byte[utf8Bytes.Length + SIMDJSON_PADDING.Length];
-            Buffer.BlockCopy(utf8Bytes, 0, bytes, 0, utf8Bytes.Length);
-            Buffer.BlockCopy(SIMDJSON_PADDING, 0, bytes, utf8Bytes.Length, SIMDJSON_PADDING.Length);
-
-            result = DeserializeBytes(bytes, filterOutBadCodes);
-            return result;
+            // NOTE: encode straight into a pooled, zero-padded buffer (one pass, no LOH allocations)
+            int maxLength = Encoding.UTF8.GetMaxByteCount(json.Length) + SIMDJSON_PADDING.Length;
+            byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(maxLength);
+            try
+            {
+                int written = Encoding.UTF8.GetBytes(json, 0, json.Length, buffer, 0);
+                Array.Clear(buffer, written, SIMDJSON_PADDING.Length);
+                return DeserializeBytes(new Span<byte>(buffer, 0, written + SIMDJSON_PADDING.Length), filterOutBadCodes);
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
 
         public unsafe Hl7.Fhir.Model.Resource? DeserializeStream(Stream stream, bool filterOutBadCodes = false)
@@ -272,7 +284,7 @@ namespace FHIR_Marshalling
                 deserialization_result = NativeDeserializerMethods.DeserializeFile(Context, file_name, ref opts);
                 if (deserialization_result.resource != IntPtr.Zero)
                 {
-                    result = GeneratedMarshalling.Marshal_Resource((Resource*)deserialization_result.resource);
+                    result = ParallelBundleMarshalling.MarshalResult((Resource*)deserialization_result.resource, _MarshalParallelism);
                 }
             }
 
@@ -304,7 +316,12 @@ namespace FHIR_Marshalling
                 }
                 _Contexts.Clear();
 
-                NativeDeserializerMethods.ValueSetDictionary_Free(vsdHandle);
+                // NOTE: only free a dictionary that was actually loaded (freeing a null handle crashes the process)
+                if (vsdHandle.u64 != 0)
+                {
+                    NativeDeserializerMethods.ValueSetDictionary_Free(vsdHandle);
+                    vsdHandle = new VSD_Handle();
+                }
                 NativeDeserializerMethods.Cleanup();
 
                 disposedValue = true;

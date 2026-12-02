@@ -34,6 +34,49 @@ using System.Threading.Tasks;
 namespace FHIR_Marshalling
 {
 
+    /// <summary>
+    /// Strings that repeat a lot in FHIR data (code system URLs, "Patient/&lt;uuid&gt;" references, display texts) are shared
+    /// instead of being decoded and allocated again for every resource. A small per-thread cache keyed by a hash of the bytes;
+    /// a hit is checked byte for byte, so it can never return a wrong string. Short strings are not worth it: decoding them
+    /// is as cheap as looking them up.
+    /// </summary>
+    internal static unsafe class Utf8StringCache
+    {
+        private const int Slots = 2048; // power of two
+        private const int MinLength = 12;
+        private const int MaxLength = 160;
+
+        [ThreadStatic] private static string?[]? t_slots;
+
+        public static string GetString(byte* p, int length)
+        {
+            if (length < MinLength || length > MaxLength) return Encoding.UTF8.GetString(p, length);
+
+            ulong first = *(ulong*)p;
+            ulong last = *(ulong*)(p + length - 8);
+            ulong h = (first * 0x9E3779B97F4A7C15UL) ^ (last * 0xC2B2AE3D27D4EB4FUL) ^ (ulong)length;
+            int slot = (int)((h * 0x9E3779B97F4A7C15UL) >> 53) & (Slots - 1);
+
+            var slots = t_slots ??= new string?[Slots];
+            string? cached = slots[slot];
+            if (cached != null && cached.Length == length)
+            {
+                // The cache only ever holds strings that decoded to as many chars as there were bytes, i.e. ASCII
+                // (or U+FFFD for invalid bytes, which never equals a byte), so comparing char to byte is exact.
+                fixed (char* c = cached)
+                {
+                    int i = 0;
+                    while (i < length && c[i] == p[i]) i += 1;
+                    if (i == length) return cached;
+                }
+            }
+
+            string s = Encoding.UTF8.GetString(p, length);
+            if (s.Length == length) slots[slot] = s;
+            return s;
+        }
+    }
+
     [StructLayout(LayoutKind.Explicit)]
     public unsafe struct NullableString8
     {
@@ -44,7 +87,7 @@ namespace FHIR_Marshalling
         public override string? ToString()
         {
             if (hasValue == 0) return null;
-            return Encoding.UTF8.GetString(str, (int)size);
+            return Utf8StringCache.GetString(str, (int)size);
         }
         public decimal? DecimalValue()
         {
@@ -70,7 +113,7 @@ namespace FHIR_Marshalling
         public override string? ToString()
         {
             if ((long)size == 0) return "";
-            return Encoding.UTF8.GetString(str, (int)size);
+            return Utf8StringCache.GetString(str, (int)size);
         }
     }
 
