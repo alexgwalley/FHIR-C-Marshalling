@@ -69,7 +69,7 @@ namespace MarshallingTests
 
             using var projection = FieldProjection.FromDataRequirementFiles(Directory.GetFiles(Path.Combine(TestData(), "DataRequirements"), "*.json"));
             using var dropping = FieldProjection.FromDataRequirementFiles(Directory.GetFiles(Path.Combine(TestData(), "DataRequirements"), "*.json"), dropUnlistedResourceTypes: true);
-            using var d = new NativeFHIRDeserializer(valueSetDictionaryFolder: codes);
+            using var d = new NativeFHIRDeserializer(valueSetDictionaryFolder: codes, marshalParallelism: 1) { ParseThreads = 0 };
             using var dAll = new NativeFHIRDeserializer(valueSetDictionaryFolder: codes, marshalParallelism: 8) { ParseThreads = 8 };
 
             var sb = new StringBuilder();

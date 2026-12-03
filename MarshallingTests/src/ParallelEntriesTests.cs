@@ -128,13 +128,16 @@ namespace MarshallingTests
             Assert.AreEqual(expected, Json(d.DeserializeFile(file, true)));
         }
 
+        // ~700 bytes of text in every entry: 1000 of them are over the size under which a bundle is parsed on one thread
+        private static readonly string Padding = new string('x', 600);
+
         private static string Entries(int count)
         {
             var sb = new StringBuilder("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[");
             for (int i = 0; i < count; i++)
             {
                 if (i > 0) sb.Append(',');
-                sb.Append($"{{\"fullUrl\":\"urn:{i}\",\"resource\":{{\"resourceType\":\"Patient\",\"id\":\"p{i}\",\"name\":[{{\"family\":\"F{i}\",\"given\":[\"a\",\"b\"]}}]}}}}");
+                sb.Append($"{{\"fullUrl\":\"urn:{i}\",\"resource\":{{\"resourceType\":\"Patient\",\"id\":\"p{i}\",\"text\":{{\"status\":\"generated\",\"div\":\"<div>{Padding}</div>\"}},\"name\":[{{\"family\":\"F{i}\",\"given\":[\"a\",\"b\"]}}]}}}}");
             }
             return sb.Append("]}").ToString();
         }
@@ -143,7 +146,7 @@ namespace MarshallingTests
         public void EntriesStayInOrder_AtAnySize()
         {
             using var d = new NativeFHIRDeserializer();
-            foreach (int count in new[] { 0, 1, 2, 15, 16, 17, 100, 1000 })
+            foreach (int count in new[] { 0, 1, 2, 15, 16, 17, 100, 1000, 2500 })
             foreach (int threads in new[] { 2, 3, 8 })
             {
                 d.ParseThreads = threads;
@@ -165,7 +168,7 @@ namespace MarshallingTests
             for (int round = 0; round < 6; round++)
             {
                 d.ParseThreads = round % 2 == 0 ? 4 : 0; // threads on and off on the same pooled contexts
-                int count = 50 + round * 37;
+                int count = 900 + round * 150;
                 var bundle = (Bundle)d.DeserializeString(Entries(count))!;
                 Assert.AreEqual(count, bundle.Entry.Count);
                 Assert.AreEqual($"p{count - 1}", ((Patient)bundle.Entry[count - 1].Resource).Id);
@@ -176,12 +179,12 @@ namespace MarshallingTests
         public void ManyCallsAtOnce_EachWithThreads()
         {
             using var d = new NativeFHIRDeserializer { ParseThreads = 3 };
-            string json = Entries(300);
+            string json = Entries(1500);
             System.Threading.Tasks.Parallel.For(0, 16, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, _ =>
             {
                 var bundle = (Bundle)d.DeserializeString(json)!;
-                Assert.AreEqual(300, bundle.Entry.Count);
-                Assert.AreEqual("p299", ((Patient)bundle.Entry[299].Resource).Id);
+                Assert.AreEqual(1500, bundle.Entry.Count);
+                Assert.AreEqual("p1499", ((Patient)bundle.Entry[1499].Resource).Id);
             });
         }
     }

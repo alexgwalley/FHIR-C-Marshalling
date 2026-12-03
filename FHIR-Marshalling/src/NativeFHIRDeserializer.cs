@@ -109,13 +109,13 @@ namespace FHIR_Marshalling
     {
         // NOTE(agw): can pass in either a folder or .txt file path for codes
         /// <param name="projection">Which elements of each resource type to keep in the result (see <see cref="FieldProjection"/>). Null, the default, returns every resource whole. Not owned: dispose it yourself, after this deserializer.</param>
-        /// <param name="marshalParallelism">How many threads to use to turn the entries of a big bundle into Firely objects. 1 (the default) does it all on the calling thread, which is best when you already deserialize many files in parallel.</param>
-        public NativeFHIRDeserializer(int num_Contexts = 0, string valueSetDictionaryFolder = "", bool throwOnErrors = false, int marshalParallelism = 1, FieldProjection? projection = null)
+        /// <param name="marshalParallelism">How many threads to use to turn the entries of a big bundle into Firely objects. 0 (the default) uses as many as the machine has, up to 8. 1 does it all on the calling thread, which is best when you already deserialize many files in parallel yourself. Small bundles are always done on the calling thread.</param>
+        public NativeFHIRDeserializer(int num_Contexts = 0, string valueSetDictionaryFolder = "", bool throwOnErrors = false, int marshalParallelism = 0, FieldProjection? projection = null)
         {
             NativeDeserializerMethods.Init();
             _Contexts = new ConcurrentStack<ND_Handle>();
             _ThrowOnErrors = throwOnErrors;
-            _MarshalParallelism = Math.Max(1, marshalParallelism);
+            _MarshalParallelism = marshalParallelism <= 0 ? Math.Min(8, Environment.ProcessorCount) : marshalParallelism;
             Projection = projection;
 
             if (valueSetDictionaryFolder.Length > 0)
@@ -148,12 +148,12 @@ namespace FHIR_Marshalling
         /// <summary>Which elements of each resource type are kept in results. Null (the default) keeps everything. Can be changed between calls, not during one.</summary>
         public FieldProjection? Projection { get; set; }
 
-        /// <summary>Parse the entries of a bundle on this many native threads (each call uses its own). 0 (the default) parses on the calling thread; a negative number uses as many threads as the machine has, up to 8.</summary>
-        public int ParseThreads { get; set; }
+        /// <summary>Parse the entries of a bundle, and filter them by code, on this many native threads (each call uses its own). The default, a negative number, uses as many threads as the machine has, up to 8. 0 or 1 does it all on the calling thread, which is best when you already deserialize many files in parallel yourself. Bundles under half a megabyte are always done on the calling thread. Best with server garbage collection (see GcLatencyScope).</summary>
+        public int ParseThreads { get; set; } = -1;
 
         private void ApplyProjection(ref ND_DeserializeOptions opts)
         {
-            if (ParseThreads != 0)
+            if (ParseThreads > 1 || ParseThreads < 0)
             {
                 opts.threads = ParseThreads < 0 ? 0 : ParseThreads;
                 opts.flags |= ND_DeserializeFlags.ParallelEntries;
