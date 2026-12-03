@@ -77,8 +77,8 @@ namespace MarshallingTests
             sb.AppendLine($"GC: {(GCSettings.IsServerGC ? "server" : "workstation")}{(GCSettings.LatencyMode == GCLatencyMode.Interactive ? ", concurrent" : "")}. Median of {runs} runs after a warm-up (fewer for the big bundles), whole `DeserializeFile` call, one thread. " +
                          $"Projection built from the {Directory.GetFiles(Path.Combine(TestData(), "DataRequirements"), "*.json").Length} measure bundles in TestData/DataRequirements ({projection.Elements.Count} resource types, subject/patient/id/meta always kept).");
             sb.AppendLine();
-            sb.AppendLine("| Bundle | MB | Filter | Whole ms | Projected ms | Speedup | + drop unlisted ms | Alloc whole MB | Alloc projected MB | Entries whole / projected / dropped |");
-            sb.AppendLine("|---|---:|---|---:|---:|---:|---:|---:|---:|---|");
+            sb.AppendLine("| Bundle | MB | Filter | Whole ms | Projected ms | Speedup | + drop unlisted ms | Projected + 8 native threads ms | Alloc whole MB | Alloc projected MB | Entries whole / projected / dropped |");
+            sb.AppendLine("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|");
 
             foreach (string file in files)
             {
@@ -92,9 +92,12 @@ namespace MarshallingTests
                     var proj = Measure(d, file, filter, n);
                     d.Projection = dropping;
                     var drop = Measure(d, file, filter, n);
+                    d.Projection = projection; d.ParseThreads = 8;
+                    var par = Measure(d, file, filter, n);
+                    d.ParseThreads = 0;
                     d.Projection = null;
 
-                    string line = $"| {Path.GetFileName(file)} | {mb:0.0} | {(filter ? "on" : "off")} | {whole.Ms:0.0} | {proj.Ms:0.0} | {whole.Ms / proj.Ms:0.00}x | {drop.Ms:0.0} | {whole.AllocMb:0} | {proj.AllocMb:0} | {whole.Entries} / {proj.Entries} / {drop.Entries} |";
+                    string line = $"| {Path.GetFileName(file)} | {mb:0.0} | {(filter ? "on" : "off")} | {whole.Ms:0.0} | {proj.Ms:0.0} | {whole.Ms / proj.Ms:0.00}x | {drop.Ms:0.0} | {par.Ms:0.0} ({proj.Ms / par.Ms:0.00}x) | {whole.AllocMb:0} | {proj.AllocMb:0} | {whole.Entries} / {proj.Entries} / {drop.Entries} |";
                     sb.AppendLine(line);
                     Console.WriteLine(line);
                 }
@@ -131,8 +134,8 @@ namespace MarshallingTests
             sb.AppendLine();
             sb.AppendLine($"Median of {runs} runs after a warm-up, one thread.");
             sb.AppendLine();
-            sb.AppendLine("| Bundle | MB | Filter | Whole ms | Projected ms | Speedup | MB/s whole | MB/s projected |");
-            sb.AppendLine("|---|---:|---|---:|---:|---:|---:|---:|");
+            sb.AppendLine("| Bundle | MB | Filter | Whole ms | Projected ms | Speedup | MB/s whole | MB/s projected | Proj. 2 threads ms | 4 threads ms | 8 threads ms | 8 threads vs projected |");
+            sb.AppendLine("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
 
             foreach (string file in Directory.GetFiles(generated, "*.json").Where(f => !Path.GetFileName(f).StartsWith("manifest") && Path.GetFileName(f).Contains(only)).OrderBy(f => new FileInfo(f).Length))
             {
@@ -141,7 +144,10 @@ namespace MarshallingTests
                 {
                     double whole = Native(file, filter, 0, vsHandle, runs);
                     double proj = Native(file, filter, projection.Handle, vsHandle, runs);
-                    string line = $"| {Path.GetFileName(file)} | {mb:0.0} | {(filter ? "on" : "off")} | {whole:0.0} | {proj:0.0} | {whole / proj:0.00}x | {mb / (whole / 1000):0} | {mb / (proj / 1000):0} |";
+                    double t2 = Native(file, filter, projection.Handle, vsHandle, runs, 2);
+                    double t4 = Native(file, filter, projection.Handle, vsHandle, runs, 4);
+                    double t8 = Native(file, filter, projection.Handle, vsHandle, runs, 8);
+                    string line = $"| {Path.GetFileName(file)} | {mb:0.0} | {(filter ? "on" : "off")} | {whole:0.0} | {proj:0.0} | {whole / proj:0.00}x | {mb / (whole / 1000):0} | {mb / (proj / 1000):0} | {t2:0.0} | {t4:0.0} | {t8:0.0} | {proj / t8:0.00}x |";
                     sb.AppendLine(line);
                     Console.WriteLine(line);
                 }
@@ -149,7 +155,7 @@ namespace MarshallingTests
             File.WriteAllText(Path.Combine(generated, "projection-native-only.md"), sb.ToString());
         }
 
-        private static unsafe double Native(string file, bool filter, ulong projectionHandle, ulong vsHandle, int runs)
+        private static unsafe double Native(string file, bool filter, ulong projectionHandle, ulong vsHandle, int runs, int threads = 0)
         {
             ND_Handle context = NativeDeserializerMethods.CreateContext();
             try
@@ -160,6 +166,7 @@ namespace MarshallingTests
                     var opts = new ND_DeserializeOptions { valueset_handle = vsHandle };
                     if (filter) opts.flags |= ND_DeserializeFlags.FilterCodesByResource;
                     if (projectionHandle != 0) { opts.projection_handle = projectionHandle; opts.flags |= ND_DeserializeFlags.ApplyProjection; }
+                    if (threads > 0) { opts.threads = threads; opts.flags |= ND_DeserializeFlags.ParallelEntries; }
                     var sw = Stopwatch.StartNew();
                     var result = NativeDeserializerMethods.DeserializeFile(context, file, ref opts);
                     sw.Stop();

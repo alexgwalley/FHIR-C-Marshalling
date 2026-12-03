@@ -148,8 +148,16 @@ namespace FHIR_Marshalling
         /// <summary>Which elements of each resource type are kept in results. Null (the default) keeps everything. Can be changed between calls, not during one.</summary>
         public FieldProjection? Projection { get; set; }
 
+        /// <summary>Parse the entries of a bundle on this many native threads (each call uses its own). 0 (the default) parses on the calling thread; a negative number uses as many threads as the machine has, up to 8.</summary>
+        public int ParseThreads { get; set; }
+
         private void ApplyProjection(ref ND_DeserializeOptions opts)
         {
+            if (ParseThreads != 0)
+            {
+                opts.threads = ParseThreads < 0 ? 0 : ParseThreads;
+                opts.flags |= ND_DeserializeFlags.ParallelEntries;
+            }
             ulong handle = Projection?.Handle ?? 0;
             if (handle != 0)
             {

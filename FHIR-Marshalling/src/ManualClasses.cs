@@ -189,6 +189,7 @@ namespace FHIR_Marshalling
         Reserved = (1 << 0), 
         FilterCodesByResource = (1 << 1),
         ApplyProjection = (1 << 2),
+        ParallelEntries = (1 << 3),
     };
 
     [StructLayout(LayoutKind.Sequential, Pack=1)]
@@ -197,7 +198,7 @@ namespace FHIR_Marshalling
 		//public VSD_Handle valueset;
         public UInt64 valueset_handle;
 		public ND_DeserializeFlags flags;
-        public int reserved; // the native struct is not packed: the next field starts at offset 16
+        public int threads; // with ParallelEntries; 0 = as many as the machine has, up to 8. (Also keeps projection_handle at offset 16, as in the native struct)
         public UInt64 projection_handle; // only read by the native side with ND_DeserializeFlags.ApplyProjection
     };
 
