@@ -70,6 +70,7 @@ namespace MarshallingTests
             using var projection = FieldProjection.FromDataRequirementFiles(Directory.GetFiles(Path.Combine(TestData(), "DataRequirements"), "*.json"));
             using var dropping = FieldProjection.FromDataRequirementFiles(Directory.GetFiles(Path.Combine(TestData(), "DataRequirements"), "*.json"), dropUnlistedResourceTypes: true);
             using var d = new NativeFHIRDeserializer(valueSetDictionaryFolder: codes);
+            using var dAll = new NativeFHIRDeserializer(valueSetDictionaryFolder: codes, marshalParallelism: 8) { ParseThreads = 8 };
 
             var sb = new StringBuilder();
             sb.AppendLine("# Field projection: what it saves");
@@ -77,8 +78,8 @@ namespace MarshallingTests
             sb.AppendLine($"GC: {(GCSettings.IsServerGC ? "server" : "workstation")}{(GCSettings.LatencyMode == GCLatencyMode.Interactive ? ", concurrent" : "")}. Median of {runs} runs after a warm-up (fewer for the big bundles), whole `DeserializeFile` call, one thread. " +
                          $"Projection built from the {Directory.GetFiles(Path.Combine(TestData(), "DataRequirements"), "*.json").Length} measure bundles in TestData/DataRequirements ({projection.Elements.Count} resource types, subject/patient/id/meta always kept).");
             sb.AppendLine();
-            sb.AppendLine("| Bundle | MB | Filter | Whole ms | Projected ms | Speedup | + drop unlisted ms | Projected + 8 native threads ms | Alloc whole MB | Alloc projected MB | Entries whole / projected / dropped |");
-            sb.AppendLine("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|");
+            sb.AppendLine("| Bundle | MB | Filter | Whole ms | Projected ms | Speedup | + drop unlisted ms | Projected + 8 native threads ms | Projected + 8 native + 8 marshal threads ms | Alloc whole MB | Alloc projected MB | Entries whole / projected / dropped |");
+            sb.AppendLine("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|");
 
             foreach (string file in files)
             {
@@ -96,8 +97,11 @@ namespace MarshallingTests
                     var par = Measure(d, file, filter, n);
                     d.ParseThreads = 0;
                     d.Projection = null;
+                    dAll.Projection = projection;
+                    var all = Measure(dAll, file, filter, n);
+                    dAll.Projection = null;
 
-                    string line = $"| {Path.GetFileName(file)} | {mb:0.0} | {(filter ? "on" : "off")} | {whole.Ms:0.0} | {proj.Ms:0.0} | {whole.Ms / proj.Ms:0.00}x | {drop.Ms:0.0} | {par.Ms:0.0} ({proj.Ms / par.Ms:0.00}x) | {whole.AllocMb:0} | {proj.AllocMb:0} | {whole.Entries} / {proj.Entries} / {drop.Entries} |";
+                    string line = $"| {Path.GetFileName(file)} | {mb:0.0} | {(filter ? "on" : "off")} | {whole.Ms:0.0} | {proj.Ms:0.0} | {whole.Ms / proj.Ms:0.00}x | {drop.Ms:0.0} | {par.Ms:0.0} ({proj.Ms / par.Ms:0.00}x) | {all.Ms:0.0} ({proj.Ms / all.Ms:0.00}x) | {whole.AllocMb:0} | {proj.AllocMb:0} | {whole.Entries} / {proj.Entries} / {drop.Entries} |";
                     sb.AppendLine(line);
                     Console.WriteLine(line);
                 }
