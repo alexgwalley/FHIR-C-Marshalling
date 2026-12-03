@@ -24,20 +24,34 @@ namespace FHIR_Marshalling
         private static int OffsetOf(Type type, string field)
             => (int)Marshal.OffsetOf(type, field);
 
-        public static Hl7.Fhir.Model.Resource? MarshalResult(Resource* resource, int parallelism)
+        public static Hl7.Fhir.Model.Resource? MarshalResult(Resource* resource, int parallelism, long inputBytes = 0)
         {
             // NOTE: the native types are declared as classes but only ever used through raw pointers (never with ->), like the generated code does
-            if (parallelism > 1 && resource != null && *(ResourceType*)resource == ResourceType.Bundle)
+            if (resource != null && *(ResourceType*)resource == ResourceType.Bundle)
             {
                 var native = (FHIR_Marshalling.Bundle*)resource;
-                if ((long)*(UIntPtr*)((byte*)native + EntryCountOffset) >= MinEntries)
+                long entries = (long)*(UIntPtr*)((byte*)native + EntryCountOffset);
+
+                // a big bundle builds a graph of objects that is expensive for the GC to have to move around: see GcLatencyScope
+                bool big = NativeFHIRDeserializer.TuneGarbageCollectionForLargeResults && (entries >= GcScopeMinEntries || inputBytes >= GcScopeMinInputBytes);
+                using (big ? GcLatencyScope.Enter(inputBytes) : default)
                 {
-                    return MarshalBundle(native, parallelism);
+                    if (parallelism > 1 && entries >= MinEntries)
+                    {
+                        return MarshalBundle(native, parallelism);
+                    }
+                    return GeneratedMarshalling.Marshal_Resource(resource);
                 }
             }
 
             return GeneratedMarshalling.Marshal_Resource(resource);
         }
+
+        // below this many entries a bundle is quick enough that the GC mode does not matter
+        public const int GcScopeMinEntries = 256;
+
+        // ... or a bundle with few but huge resources (hundreds of codings each) can be just as heavy
+        public const long GcScopeMinInputBytes = 2L << 20;
 
         private static Hl7.Fhir.Model.Bundle? MarshalBundle(FHIR_Marshalling.Bundle* native, int parallelism)
         {

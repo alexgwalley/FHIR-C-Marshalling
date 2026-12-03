@@ -51,6 +51,12 @@ namespace FHIR_Marshalling
         public static extern void ValueSetDictionary_Free(VSD_Handle handle);
 
         [DllImport("runtimes/win-x64/native/deserialization_dll.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern UInt64 Projection_Create(string spec);
+
+        [DllImport("runtimes/win-x64/native/deserialization_dll.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern void Projection_Free(UInt64 handle);
+
+        [DllImport("runtimes/win-x64/native/deserialization_dll.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         public static extern ND_Result DeserializeFile(ND_Handle Context, string file_name, ref ND_DeserializeOptions opts);
 
         [DllImport("runtimes/win-x64/native/deserialization_dll.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
@@ -80,6 +86,12 @@ namespace FHIR_Marshalling
         public static extern void ValueSetDictionary_Free(VSD_Handle handle);
 
         [DllImport("runtimes/linux-x64/native/libdeserialization_dll.so", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern UInt64 Projection_Create(string spec);
+
+        [DllImport("runtimes/linux-x64/native/libdeserialization_dll.so", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        public static extern void Projection_Free(UInt64 handle);
+
+        [DllImport("runtimes/linux-x64/native/libdeserialization_dll.so", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
         public static extern ND_Result DeserializeFile(ND_Handle Context, string file_name, ref ND_DeserializeOptions opts);
 
         [DllImport("runtimes/linux-x64/native/libdeserialization_dll.so", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
@@ -96,13 +108,15 @@ namespace FHIR_Marshalling
     public class NativeFHIRDeserializer : IDisposable
     {
         // NOTE(agw): can pass in either a folder or .txt file path for codes
+        /// <param name="projection">Which elements of each resource type to keep in the result (see <see cref="FieldProjection"/>). Null, the default, returns every resource whole. Not owned: dispose it yourself, after this deserializer.</param>
         /// <param name="marshalParallelism">How many threads to use to turn the entries of a big bundle into Firely objects. 1 (the default) does it all on the calling thread, which is best when you already deserialize many files in parallel.</param>
-        public NativeFHIRDeserializer(int num_Contexts = 0, string valueSetDictionaryFolder = "", bool throwOnErrors = false, int marshalParallelism = 1)
+        public NativeFHIRDeserializer(int num_Contexts = 0, string valueSetDictionaryFolder = "", bool throwOnErrors = false, int marshalParallelism = 1, FieldProjection? projection = null)
         {
             NativeDeserializerMethods.Init();
             _Contexts = new ConcurrentStack<ND_Handle>();
             _ThrowOnErrors = throwOnErrors;
             _MarshalParallelism = Math.Max(1, marshalParallelism);
+            Projection = projection;
 
             if (valueSetDictionaryFolder.Length > 0)
             {
@@ -131,6 +145,19 @@ namespace FHIR_Marshalling
         private int _MarshalParallelism = 1;
         private VSD_Handle vsdHandle = new VSD_Handle();
 
+        /// <summary>Which elements of each resource type are kept in results. Null (the default) keeps everything. Can be changed between calls, not during one.</summary>
+        public FieldProjection? Projection { get; set; }
+
+        private void ApplyProjection(ref ND_DeserializeOptions opts)
+        {
+            ulong handle = Projection?.Handle ?? 0;
+            if (handle != 0)
+            {
+                opts.projection_handle = handle;
+                opts.flags |= ND_DeserializeFlags.ApplyProjection;
+            }
+        }
+
         private ND_Handle GetContext()
         {
             ND_Handle result = new ND_Handle{};
@@ -145,6 +172,14 @@ namespace FHIR_Marshalling
         {
             _Contexts.Push(Context);
         }
+
+        /// <summary>
+        /// While a big result is turned into Firely objects (bundles with 256+ entries or 2MB+ of JSON) garbage collection is
+        /// kept out of the way: in a no-GC region sized from the input when possible, otherwise with concurrent GC switched off,
+        /// then restored. Several times faster for big bundles, and it never overrides GC settings the application chose.
+        /// Set to false to leave the GC alone. See GcLatencyScope.
+        /// </summary>
+        public static bool TuneGarbageCollectionForLargeResults { get; set; } = true;
 
         public static readonly byte[] SIMDJSON_PADDING = new byte[64];
         private bool disposedValue;
@@ -201,6 +236,7 @@ namespace FHIR_Marshalling
                         }
                         opts.flags |= ND_DeserializeFlags.FilterCodesByResource;
                     }
+                    ApplyProjection(ref opts);
                     fixed (byte* byte_ptr = bytes)
                     {
                         deserialization_result = NativeDeserializerMethods.DeserializeString(Context, byte_ptr, bytes.Length, ref opts);
@@ -210,7 +246,7 @@ namespace FHIR_Marshalling
                 // ~ Marshal to Managed Memory
                 if (deserialization_result.resource != IntPtr.Zero)
                 {
-                    result = ParallelBundleMarshalling.MarshalResult((Resource*)deserialization_result.resource, _MarshalParallelism);
+                    result = ParallelBundleMarshalling.MarshalResult((Resource*)deserialization_result.resource, _MarshalParallelism, bytes.Length);
                 }
             }
             finally
@@ -265,31 +301,37 @@ namespace FHIR_Marshalling
         {
             Hl7.Fhir.Model.Resource? result = null;
 
-            ND_Handle Context = this.GetContext();
-
             ND_DeserializeOptions opts = new ND_DeserializeOptions();
             opts.valueset_handle = vsdHandle.u64;
             if (filterOutBadCodes)
             {
+                // checked before a context is taken: this used to throw with the context never given back
                 if (vsdHandle.u64 == 0)
                 {
                     throw new Exception("Value set dictionary not loaded. Include path when instantiating NativeFHIRDeserializer");
                 }
                 opts.flags |= ND_DeserializeFlags.FilterCodesByResource;
             }
+            ApplyProjection(ref opts);
 
+            ND_Handle Context = this.GetContext();
             ND_Result deserialization_result = new ND_Result();
-            unsafe
+            try
             {
-                deserialization_result = NativeDeserializerMethods.DeserializeFile(Context, file_name, ref opts);
-                if (deserialization_result.resource != IntPtr.Zero)
+                unsafe
                 {
-                    result = ParallelBundleMarshalling.MarshalResult((Resource*)deserialization_result.resource, _MarshalParallelism);
+                    deserialization_result = NativeDeserializerMethods.DeserializeFile(Context, file_name, ref opts);
+                    if (deserialization_result.resource != IntPtr.Zero)
+                    {
+                        result = ParallelBundleMarshalling.MarshalResult((Resource*)deserialization_result.resource, _MarshalParallelism, new System.IO.FileInfo(file_name).Length);
+                    }
                 }
             }
-
-
-            this.ReleaseContext(Context);
+            finally
+            {
+                // also when marshalling threw
+                this.ReleaseContext(Context);
+            }
 
             HandleExceptions(deserialization_result);
 

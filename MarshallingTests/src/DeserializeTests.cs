@@ -35,6 +35,9 @@ namespace MarshallingTests
     [TestClass]
     public class DeserializeTests
     {
+        private static string CodeListPath([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "")
+            => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "TestData", "MY25_AllCodes.txt"));
+
         [TestMethod]
         public void Test()
         {
@@ -136,7 +139,7 @@ namespace MarshallingTests
             """;
 
             //string vsdFolder = "C:/Users/awalley/Code/Ncqa.IMAS/Ncqa.IMAS.MeasureCompiler/TerminologyServer/ValueSets/2025-03-31";
-            string vsdFolder = "C:\\Projects\\IMAS_Main\\FHIR-C-Marshalling\\MarshallingTests\\TestData\\MY25_AllCodes.txt";
+            string vsdFolder = CodeListPath(); // was an absolute path into one particular checkout
             var deserializer = new NativeFHIRDeserializer(valueSetDictionaryFolder: vsdFolder);
             bool hadException = false;
             try

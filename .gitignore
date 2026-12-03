@@ -398,3 +398,18 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
+
+# Local-only tooling state: plugin databases and per-machine settings (not shared)
+.claude/data/
+.claude/settings.local.json
+.claude/worktrees/
+*.sqlite-wal
+*.sqlite-shm
+
+# Profiler / trace output
+*.nettrace
+*.diagsession
+BenchmarkDotNet.Artifacts/
+
+# local healthcare plugin data
+.claude/data/
